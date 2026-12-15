@@ -2533,8 +2533,13 @@ class BridgeService : Service() {
         val snapped = pendingDeviceOrientation
         pendingDeviceOrientation = -1
         if (snapped == -1 || snapped == lastDeviceOrientation) return
-        lastDeviceOrientation = snapped
+        // Only mark the orientation handled once there's a streamer to apply it to. The
+        // sensor settles ~1.2s after enable(), usually BEFORE the RTSP streamer exists;
+        // recording it first meant the rotation was silently dropped and the stream ran
+        // sideways (rot=0) until the Portal was physically turned. Leaving it unrecorded
+        // lets the listener's next reading re-commit once the streamer is up.
         val r = rtspStreamer ?: return
+        lastDeviceOrientation = snapped
         // Stream rotation to keep the picture upright. On aloha (square FOV) the user
         // wants portrait->90, landscape->0; other models use the generic (device+90).
         // Only non-Portal+ models reach here (Portal+ auto-rotate is disabled — fixed cam).

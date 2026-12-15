@@ -127,6 +127,7 @@ class RtspStreamer(private val context: Context, private val port: Int = 8554) :
             val audioOk = s.prepareAudio(16000, false, 64_000)
             if (videoOk && audioOk) {
                 s.getGlInterface().setIsStreamHorizontalFlip(mirror)
+                serverWaitRetries = 0
                 s.startStream()
                 isStreaming = true
                 Log.i(TAG, "RTSP streaming on ${url()} ${encW}x${encH} rot=$rot mirror=$mirror squash=$squashedFrontCam (audio=$withAudio)")
@@ -166,8 +167,30 @@ class RtspStreamer(private val context: Context, private val port: Int = 8554) :
 
     override fun onConnectionStarted(url: String) { Log.i(TAG, "rtsp client connecting: $url") }
     override fun onConnectionSuccess() { Log.i(TAG, "rtsp client connected") }
+    // RtspServer.startServer() gives the encoder a HARD-CODED 5s to emit its first
+    // SPS/PPS, then fails "video info is null" and never opens the socket. Under memory
+    // pressure (the office omni also rendering 3 camera feeds) the OMX encoder's first
+    // frame lands at ~5.5s, so every full restart died half a second short — forever.
+    // The encoder is still running at that point, so just re-arm the server wait
+    // (startServer() keeps the encoder's video info) instead of tearing it all down.
+    // Minify is off, so the reflective field lookup is stable.
+    private var serverWaitRetries = 0
+    private fun rearmServerWait(): Boolean {
+        val s = stream ?: return false
+        if (serverWaitRetries >= 2) return false
+        serverWaitRetries++
+        return runCatching {
+            val f = RtspServerStream::class.java.getDeclaredField("rtspServer").apply { isAccessible = true }
+            val server = f.get(s)
+            server.javaClass.getMethod("startServer").invoke(server)
+            Log.i(TAG, "rtsp: encoder slow to first frame — re-armed server wait #$serverWaitRetries")
+            true
+        }.getOrElse { Log.w(TAG, "rtsp: re-arm failed: ${it.message}"); false }
+    }
+
     override fun onConnectionFailed(reason: String) {
         Log.w(TAG, "rtsp failed: $reason")
+        if (isStreaming && reason.contains("video info is null") && rearmServerWait()) return
         // Only the two known-fatal signatures kill the stream; per-client
         // handshake noise must not trigger restarts of a healthy stream.
         if (isStreaming &&
