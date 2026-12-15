@@ -2166,7 +2166,9 @@ class BridgeService : Service() {
             pub(HaDiscovery.motionEnableDiscoveryTopic(p.deviceId), HaDiscovery.motionEnableConfigPayload(p.deviceId, p.deviceName))
             pub(HaDiscovery.streamEnableDiscoveryTopic(p.deviceId), HaDiscovery.streamEnableConfigPayload(p.deviceId, p.deviceName))
             pub(HaDiscovery.streamMirrorDiscoveryTopic(p.deviceId), HaDiscovery.streamMirrorConfigPayload(p.deviceId, p.deviceName))
+            pub(HaDiscovery.streamLiveDiscoveryTopic(p.deviceId), HaDiscovery.streamLiveConfigPayload(p.deviceId, p.deviceName))
         } else {
+            client.publish(HaDiscovery.streamLiveDiscoveryTopic(p.deviceId), emptyRetained())
             client.publish(HaDiscovery.cameraDiscoveryTopic(p.deviceId), emptyRetained())
             client.publish(HaDiscovery.motionEnableDiscoveryTopic(p.deviceId), emptyRetained())
             client.publish(HaDiscovery.streamEnableDiscoveryTopic(p.deviceId), emptyRetained())
@@ -2457,6 +2459,9 @@ class BridgeService : Service() {
                 val r = rtspStreamer ?: RtspStreamer(this).also {
                     rtspStreamer = it
                     it.onStreamDead = { reason -> onRtspStreamDead(reason) }
+                    it.onLiveChange = { live ->
+                        publishRaw(HaDiscovery.streamLiveStateTopic(p.deviceId), if (live) "ON" else "OFF", 1, retained = true)
+                    }
                 }
                 r.rotationOffset = p.streamRotation
                 r.mirror = p.streamMirror
@@ -4075,6 +4080,7 @@ class BridgeService : Service() {
         publishRaw(HaDiscovery.motionEnableStateTopic(p.deviceId), if (p.motionEnabled) "ON" else "OFF", 1, retained = true)
         publishRaw(HaDiscovery.streamEnableStateTopic(p.deviceId), if (p.streamEnabled) "ON" else "OFF", 1, retained = true)
         publishRaw(HaDiscovery.streamMirrorStateTopic(p.deviceId), if (p.streamMirror) "ON" else "OFF", 1, retained = true)
+        publishRaw(HaDiscovery.streamLiveStateTopic(p.deviceId), if (rtspStreamer?.isLive == true) "ON" else "OFF", 1, retained = true)
     }
 
     // ── State publishers ──────────────────────────────────────────────────────

@@ -243,6 +243,20 @@ object HaDiscovery {
         return """{"name":"In Call","unique_id":"${deviceId}_in_call","device":${device(deviceId, name)},"state_topic":"${inCallStateTopic(deviceId)}","payload_on":"ON","payload_off":"OFF","icon":"mdi:phone-in-talk"}"""
     }
 
+    // "Camera Live" = the RTSP server socket is actually open and accepting
+    // clients. Differs from Camera Streaming (the enable switch) by the encoder's
+    // first-frame time (0.5-5.5s): a viewer that connects in that gap fails and
+    // its player backs off ~30s. Dashboards should wait for this, not the switch.
+    fun streamLiveDiscoveryTopic(deviceId: String) =
+        "homeassistant/binary_sensor/${deviceId}_stream_live/config"
+
+    fun streamLiveStateTopic(deviceId: String) = "portal/$deviceId/stream_live/state"
+
+    fun streamLiveConfigPayload(deviceId: String, deviceName: String): String {
+        val name = deviceName.escape()
+        return """{"name":"Camera Live","unique_id":"${deviceId}_stream_live","device":${device(deviceId, name)},"state_topic":"${streamLiveStateTopic(deviceId)}","payload_on":"ON","payload_off":"OFF","icon":"mdi:cctv"}"""
+    }
+
     fun showDashboardCommandTopic(deviceId: String) = "portal/$deviceId/show_dashboard"
 
     fun showDashboardDiscoveryTopic(deviceId: String) =

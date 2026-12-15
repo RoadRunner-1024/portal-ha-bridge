@@ -31,6 +31,42 @@ class RtspStreamer(private val context: Context, private val port: Int = 8554) :
     // restarts re-tap automatically without rewiring.
     @Volatile var micTap: MicTapSource? = null
         private set
+    // True once the RTSP server socket is actually open. isStreaming flips at
+    // startStream(), but the library only binds the socket after the encoder's
+    // first SPS/PPS (0.5-5.5s later) — a viewer connecting in that gap fails and
+    // backs off ~30s. BridgeService publishes this as the "Camera Live" sensor.
+    @Volatile var isLive = false
+        private set
+    @Volatile var onLiveChange: ((Boolean) -> Unit)? = null
+    private var liveGen = 0
+
+    private fun setLive(v: Boolean) {
+        if (isLive == v) return
+        isLive = v
+        Log.i(TAG, "rtsp live=$v")
+        runCatching { onLiveChange?.invoke(v) }
+    }
+
+    // RtspServer has no "server started" callback, so poll its private socket
+    // (same reflective access as rearmServerWait; minify is off). Gives up after
+    // 30s — past the 5s wait + two re-arms the stream is declared dead anyway.
+    private fun watchForLive(s: RtspServerStream) {
+        val gen = ++liveGen
+        Thread({
+            val deadline = System.currentTimeMillis() + 30_000
+            while (isStreaming && gen == liveGen && System.currentTimeMillis() < deadline) {
+                val open = runCatching {
+                    val srv = RtspServerStream::class.java.getDeclaredField("rtspServer")
+                        .apply { isAccessible = true }.get(s)
+                    val sock = srv.javaClass.getDeclaredField("server")
+                        .apply { isAccessible = true }.get(srv) as? java.net.ServerSocket
+                    sock != null && sock.isBound && !sock.isClosed
+                }.getOrDefault(false)
+                if (open) { if (gen == liveGen && isStreaming) setLive(true); return@Thread }
+                try { Thread.sleep(100) } catch (_: InterruptedException) { return@Thread }
+            }
+        }, "rtsp-live-watch").apply { isDaemon = true }.start()
+    }
     // Manual base offset (deg, 0/90/180/270) from the ROTATE button. 0 = camera
     // native landscape. Corrects the base on top of the accelerometer auto value.
     @Volatile var rotationOffset = 0
@@ -130,6 +166,7 @@ class RtspStreamer(private val context: Context, private val port: Int = 8554) :
                 serverWaitRetries = 0
                 s.startStream()
                 isStreaming = true
+                watchForLive(s)
                 Log.i(TAG, "RTSP streaming on ${url()} ${encW}x${encH} rot=$rot mirror=$mirror squash=$squashedFrontCam (audio=$withAudio)")
                 true
             } else {
@@ -159,6 +196,8 @@ class RtspStreamer(private val context: Context, private val port: Int = 8554) :
 
     fun stop() {
         isStreaming = false
+        liveGen++
+        setLive(false)
         micTap = null
         runCatching { stream?.stopStream() }
         stream = null
